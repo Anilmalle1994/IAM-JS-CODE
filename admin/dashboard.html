@@ -2085,6 +2085,7 @@
             renderStaffTable();
             updateAllVendorDropdowns();
             populateClientDatalist();
+            if (isSaiRestrictedUser) { initNewOrder(); }
             renderTrustedLogos();
             renderPortfolioItems();
             renderTeamTable();
@@ -2096,6 +2097,7 @@
             updateDashboardStats();
             renderAllOrders();
             renderPRClient();
+            if (isSaiRestrictedUser) { initNewOrder(); }
         }
     }
 
@@ -2576,13 +2578,10 @@
         const datePrefix = `IAM-${yy}${mm}${dd}-`;
 
         let maxSeq = 0;
-        Object.keys(appData.orders).forEach(id => {
-            if (id.startsWith('IAM-')) {
-                const parts = id.split('-');
-                if (parts.length === 3) {
-                    const seq = parseInt(parts[2]);
-                    if (!isNaN(seq) && seq > maxSeq) { maxSeq = seq; }
-                }
+        Object.keys(appData.orders || {}).forEach(id => {
+            if (String(id).startsWith(datePrefix)) {
+                const seq = parseInt(String(id).slice(datePrefix.length), 10);
+                if (!isNaN(seq) && seq > maxSeq) maxSeq = seq;
             }
         });
         return `${datePrefix}${String(maxSeq + 1).padStart(3, '0')}`;
