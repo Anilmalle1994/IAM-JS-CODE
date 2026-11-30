@@ -259,56 +259,8 @@
         .invoice-container { box-shadow: none; width: 100%; max-width: 800px; margin: 0 auto; }
     }
 
-    body.night-theme {
-        --light-gray: #0b0c10;
-        --white: #15181f;
-        --dark: #f8f9fa;
-        --gray: #8892b0;
-        background-color: var(--light-gray);
-        background-image: 
-            radial-gradient(white, rgba(255,255,255,.2) 2px, transparent 40px),
-            radial-gradient(white, rgba(255,255,255,.15) 1px, transparent 30px),
-            radial-gradient(white, rgba(255,255,255,.1) 2px, transparent 40px);
-        background-size: 550px 550px, 350px 350px, 250px 250px;
-        background-position: 0 0, 40px 60px, 130px 270px;
-        color: var(--dark);
-    }
-    body.night-theme .admin-card, 
-    body.night-theme .stat-card, 
-    body.night-theme .topbar, 
-    body.night-theme .top-nav, 
-    body.night-theme .submenu, 
-    body.night-theme .card,
-    body.night-theme .filter-bar,
-    body.night-theme .icon-sidebar {
-        background: var(--white);
-        border-color: #2d333b;
-        color: var(--dark);
-    }
-    body.night-theme .dashboard-header h1,
-    body.night-theme .admin-card h3,
-    body.night-theme .data-table th,
-    body.night-theme .data-table td { 
-        color: var(--dark); 
-        border-color: #2d333b; 
-    }
-    body.night-theme input, 
-    body.night-theme select, 
-    body.night-theme textarea,
-    body.night-theme .top-nav {
-        background: #2d333b; 
-        color: #fff; 
-        border-color: #444;
-    }
-    body.night-theme .stat-card {
-        background: #1e222b;
-        border-color: #2d333b;
-    }
-    body.night-theme .modal-content {
-        background-color: var(--white);
-        color: var(--dark);
-        border: 1px solid #2d333b;
-    }
+    body.night-theme { --light-gray:#f7f8fa; --white:#ffffff; --dark:#111111; --gray:#6b7280; background-color:#f7f8fa; color:#111111; background-image:none; }
+    body.night-theme input, body.night-theme select, body.night-theme textarea { background:#fcfcfd; color:#111; border-color:#e5e7eb; }
 </style>
 </head>
 <body>
@@ -898,6 +850,7 @@
                 </div>
                 <div class="action-row" style="margin-top: 0; padding-top: 0; border: none; justify-content: flex-start; margin-bottom: 10px;">
                     <button type="button" class="btn-whatsapp" onclick="openBulkReminderModal()">🤖 Bulk WhatsApp Reminders</button>
+                    <button type="button" class="btn-primary" onclick="markFilteredClientDuesReceived()">✅ Mark Filtered Payments Received</button>
                     <button type="button" class="btn-secondary" onclick="downloadPRClientPDF()">📄 Download PDF</button>
                     <button type="button" class="btn-secondary" onclick="downloadPRClientExcel()">📊 Download Excel</button>
                 </div>
@@ -1545,23 +1498,14 @@
     const IAM_WORK_IMAGE_BUCKET = 'order-work-images';
 
     window.applyTimeBasedThemeAndGreeting = function(name = 'Anil Malle') {
-        const hour = new Date().getHours();
         const greetingEl = document.getElementById('greeting-text');
-        if (!greetingEl) return;
-
-        if (hour >= 5 && hour < 12) {
-            greetingEl.innerText = `Good Morning, ${name}`;
-            document.body.classList.remove('night-theme');
-        } else if (hour >= 12 && hour < 18) {
-            greetingEl.innerText = `Good Afternoon, ${name}`;
-            document.body.classList.remove('night-theme');
-        } else {
-            greetingEl.innerText = `Good Evening, ${name}`;
-            document.body.classList.add('night-theme');
-        }
+        if (greetingEl) greetingEl.innerText = `Welcome, ${name}`;
+        document.body.classList.remove('night-theme');
     };
-    
     applyTimeBasedThemeAndGreeting();
+
+    let isSaiRestrictedUser = false;
+    const SAI_ALLOWED_VIEWS = ['new-order', 'payment', 'delivery'];
 
     async function checkAuth() {
         const { data: { session }, error } = await supabaseClient.auth.getSession();
@@ -1572,7 +1516,13 @@
             const nameDisplay = document.getElementById('user-email');
             const avatarDisplay = document.querySelector('.profile-chip .avatar');
 
-            if (email === 'kj.apple9@gmail.com') {
+            if (email && email.toLowerCase() === 'saip9515@gmail.com') {
+                isSaiRestrictedUser = true;
+                if(nameDisplay) nameDisplay.innerText = "Sai";
+                if(avatarDisplay) avatarDisplay.innerText = "S";
+                enforceSaiView();
+            }
+            else if (email === 'kj.apple9@gmail.com') {
                 if(nameDisplay) nameDisplay.innerText = "AVEO";
                 if(avatarDisplay) avatarDisplay.innerText = "A";
                 enforceRestrictedUserView();
@@ -1590,6 +1540,26 @@
 
             loadAppData(); 
         }
+    }
+
+    function enforceSaiView() {
+        document.getElementById('sidebar')?.style.setProperty('display', 'none');
+        document.getElementById('main-top-nav')?.style.setProperty('display', 'flex');
+        document.querySelectorAll('.admin-nav-item').forEach(el => el.style.display = 'none');
+        document.querySelectorAll('.top-nav .nav-btn').forEach(el => {
+            const target = el.getAttribute('data-target');
+            el.style.display = SAI_ALLOWED_VIEWS.includes(target) ? '' : 'none';
+        });
+        document.querySelectorAll('.view-section').forEach(el => {
+            el.classList.remove('active'); el.style.display = 'none';
+        });
+        const main = document.querySelector('.main-content');
+        if(main) { main.style.marginLeft = '0'; main.style.width = '100%'; }
+        const topbarLeft = document.querySelector('.topbar-left');
+        if(topbarLeft) topbarLeft.style.display = 'none';
+        const first = document.getElementById('new-order');
+        if(first) { first.classList.add('active'); first.style.display = 'block'; }
+        document.body.classList.remove('night-theme');
     }
 
     function enforceGstLedgerOnlyView() {
@@ -1640,7 +1610,7 @@
         const topbar = document.querySelector('.topbar');
         if (topbar) topbar.style.justifyContent = 'space-between';
 
-        applyTimeBasedThemeAndGreeting();
+        applyTimeBasedThemeAndGreeting();\n        document.body.classList.remove('night-theme');
 
         document.querySelectorAll('.view-section').forEach(el => {
             el.classList.remove('active');
@@ -2016,6 +1986,10 @@
             });
             
             const targetId = btn.getAttribute('data-target');
+            if (isSaiRestrictedUser && !SAI_ALLOWED_VIEWS.includes(targetId)) {
+                showToast('Access restricted for this account.');
+                return;
+            }
             const targetElem = document.getElementById(targetId);
             if(targetElem) {
                 targetElem.classList.add('active');
@@ -4035,7 +4009,7 @@ function fetchOrderForAllotment() {
                     <td>${o.phone || 'N/A'}</td>
                     <td>${o.work || 'N/A'}</td>
                     <td style="color:red; font-weight:bold;">₹${bal.toFixed(2)}</td>
-                    <td><button class="btn-whatsapp" style="padding: 6px 12px; font-size: 11px;" onclick="sendAutomatedWhatsApp('${o.phone || ''}', '${safeMsg}')">🔔 Remind</button></td>
+                    <td><button class="btn-whatsapp" style="padding: 6px 12px; font-size: 11px;" onclick="sendAutomatedWhatsApp('${o.phone || ''}', '${safeMsg}')">🔔 Remind</button> <button class="btn-primary" style="padding:6px 10px;font-size:11px;" onclick="markClientDueReceived('${o.orderId || ''}')">✅ Received</button></td>
                 </tr>`;
         });
 
@@ -4045,6 +4019,37 @@ function fetchOrderForAllotment() {
                 <td colspan="2" style="color: #ef4444; font-weight: 900; padding: 15px 12px; font-size: 15px;">₹${grandTotal.toFixed(2)}</td>
             </tr>
         `;
+    }
+
+    window.markClientDueReceived = async function(orderId) {
+        const order = appData.orders[orderId];
+        const balance = parseFloat(order?.balance) || 0;
+        if (!order || balance <= 0) return showToast('No pending balance for this order.');
+        if (!confirm(`Mark ₹${balance.toFixed(2)} for order ${orderId} as received?`)) return;
+        const newAdvance = ((parseFloat(order.advance) || 0) + balance).toFixed(2);
+        const { error } = await supabaseClient.from('orders').update({ advance: newAdvance, balance: '0.00' }).eq('orderId', orderId);
+        if (error) { alert('Payment update failed: ' + error.message); return; }
+        order.advance = newAdvance; order.balance = '0.00';
+        localStorage.setItem('iam_orders', JSON.stringify(Object.values(appData.orders)));
+        renderPRClient(); renderAllOrders(); updateDashboardStats();
+        showToast(`Payment received for ${orderId}`);
+    }
+
+    window.markFilteredClientDuesReceived = async function() {
+        const pending = (currentPRClientData || []).filter(o => (parseFloat(o.balance) || 0) > 0);
+        if (!pending.length) return showToast('No pending dues in the current filtered list.');
+        const total = pending.reduce((sum, o) => sum + (parseFloat(o.balance) || 0), 0);
+        if (!confirm(`Mark all ${pending.length} filtered order(s), totaling ₹${total.toFixed(2)}, as received?`)) return;
+        for (const order of pending) {
+            const bal = parseFloat(order.balance) || 0;
+            const advance = ((parseFloat(order.advance) || 0) + bal).toFixed(2);
+            const { error } = await supabaseClient.from('orders').update({ advance, balance: '0.00' }).eq('orderId', order.orderId);
+            if (error) { alert(`Failed for ${order.orderId}: ${error.message}. Stopped.`); return; }
+            order.advance = advance; order.balance = '0.00';
+        }
+        localStorage.setItem('iam_orders', JSON.stringify(Object.values(appData.orders)));
+        renderPRClient(); renderAllOrders(); updateDashboardStats();
+        showToast(`Marked ${pending.length} payment(s) received.`);
     }
 
     let prVendorSort = { col: null, asc: true };
