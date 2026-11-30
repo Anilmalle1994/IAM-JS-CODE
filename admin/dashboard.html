@@ -4286,75 +4286,71 @@ function fetchOrderForAllotment() {
             document.body.removeChild(pdfDiv);
         });
     }
-    function downloadPRClientPDF() {
+    async function downloadPRClientPDF() {
         if (!currentPRClientData || currentPRClientData.length === 0) {
             return alert("No data available to download.");
         }
-        showToast("Generating high-quality PDF...");
-
+        showToast("Preparing Pending Client Dues PDF with reference photos...");
         let grandTotal = 0;
         let rowsHtml = '';
-
-        // Build the table rows from the sorted/filtered data
-        currentPRClientData.forEach(o => {
-            let bal = parseFloat(o.balance) || 0;
+        for (const o of currentPRClientData) {
+            const bal = parseFloat(o.balance) || 0;
             grandTotal += bal;
-            let dateStr = o.date ? new Date(o.date).toLocaleDateString() : 'N/A';
-            let detailedWork = getDetailedWorkString(o); // Grabs exact sizes and items
-
+            const dateStr = o.date ? new Date(o.date).toLocaleDateString() : 'N/A';
+            const detailedWork = getDetailedWorkString(o);
+            let photosHtml = '';
+            const items = getIamBillItems(o);
+            for (const item of items) {
+                if (!item.imagePath) continue;
+                try {
+                    const { data, error } = await supabaseClient.storage.from(IAM_WORK_IMAGE_BUCKET).createSignedUrl(item.imagePath, 3600);
+                    if (!error && data?.signedUrl) {
+                        photosHtml += `<div style="margin:8px 0;page-break-inside:avoid;"><div style="font-size:11px;font-weight:bold;margin-bottom:4px;">${iamEsc(item.desc || 'Work reference')}</div><img src="${data.signedUrl}" crossorigin="anonymous" style="max-width:220px;max-height:160px;object-fit:contain;border:1px solid #ddd;padding:4px;" /></div>`;
+                    }
+                } catch (e) { console.warn('Could not add reference photo to Pending Client Dues PDF', e); }
+            }
             rowsHtml += `
                 <tr>
-                    <td style="border:1px solid #ddd; padding:10px 8px; font-size:12px;">${dateStr}</td>
-                    <td style="border:1px solid #ddd; padding:10px 8px; font-size:12px;"><strong>${o.orderId || 'N/A'}</strong></td>
-                    <td style="border:1px solid #ddd; padding:10px 8px; font-size:12px;">${o.client || 'N/A'}</td>
-                    <td style="border:1px solid #ddd; padding:10px 8px; font-size:12px;">${o.phone || 'N/A'}</td>
-                    <td style="border:1px solid #ddd; padding:10px 8px; font-size:12px; line-height: 1.4;">${detailedWork}</td>
-                    <td style="border:1px solid #ddd; padding:10px 8px; font-size:12px; text-align:right; color:#ef4444; font-weight:bold;">₹${bal.toFixed(2)}</td>
-                </tr>
-            `;
-        });
-
-        // Construct the full HTML document string
+                    <td style="border:1px solid #ddd;padding:8px;font-size:11px;vertical-align:top;">${dateStr}</td>
+                    <td style="border:1px solid #ddd;padding:8px;font-size:11px;vertical-align:top;"><strong>${iamEsc(o.orderId || 'N/A')}</strong></td>
+                    <td style="border:1px solid #ddd;padding:8px;font-size:11px;vertical-align:top;">${iamEsc(o.client || 'N/A')}</td>
+                    <td style="border:1px solid #ddd;padding:8px;font-size:11px;vertical-align:top;">${iamEsc(o.phone || 'N/A')}</td>
+                    <td style="border:1px solid #ddd;padding:8px;font-size:11px;line-height:1.4;vertical-align:top;">${iamEsc(detailedWork)}${photosHtml || ''}</td>
+                    <td style="border:1px solid #ddd;padding:8px;font-size:11px;text-align:right;color:#ef4444;font-weight:bold;vertical-align:top;">₹${bal.toFixed(2)}</td>
+                </tr>`;
+        }
         const fullHtml = `
-            <div style="padding: 20px; font-family: 'Montserrat', sans-serif; color: #111; background: #fff;">
-                <div style="text-align: center; margin-bottom: 20px; border-bottom: 2px solid #f26522; padding-bottom: 15px;">
-                    <h2 style="color: #f26522; font-size: 26px; margin: 0 0 5px 0;">iam des!gns</h2>
-                    <h3 style="color: #333; font-size: 18px; margin: 0 0 5px 0;">Pending Client Dues Report</h3>
-                    <p style="color: #666; font-size: 12px; margin: 0;">Generated on: ${new Date().toLocaleString()}</p>
+            <div style="padding:20px;font-family:Arial,sans-serif;color:#111;background:#fff;width:1100px;">
+                <div style="text-align:center;margin-bottom:20px;border-bottom:2px solid #f26522;padding-bottom:15px;">
+                    <h2 style="color:#f26522;font-size:26px;margin:0 0 5px;">iam des!gns</h2>
+                    <h3 style="color:#333;font-size:18px;margin:0 0 5px;">Pending Client Dues Report</h3>
+                    <p style="color:#666;font-size:12px;margin:0;">Generated on: ${new Date().toLocaleString()}</p>
                 </div>
-                <table style="width: 100%; border-collapse: collapse;">
-                    <thead>
-                        <tr>
-                            <th style="background:#f2f2f2; color:#333; border:1px solid #ddd; padding:10px 8px; font-size:12px; font-weight:bold; text-align:left;">Date</th>
-                            <th style="background:#f2f2f2; color:#333; border:1px solid #ddd; padding:10px 8px; font-size:12px; font-weight:bold; text-align:left;">Order ID</th>
-                            <th style="background:#f2f2f2; color:#333; border:1px solid #ddd; padding:10px 8px; font-size:12px; font-weight:bold; text-align:left;">Client Name</th>
-                            <th style="background:#f2f2f2; color:#333; border:1px solid #ddd; padding:10px 8px; font-size:12px; font-weight:bold; text-align:left;">Contact</th>
-                            <th style="background:#f2f2f2; color:#333; border:1px solid #ddd; padding:10px 8px; font-size:12px; font-weight:bold; text-align:left; width: 35%;">Detailed Work / Items</th>
-                            <th style="background:#f2f2f2; color:#333; border:1px solid #ddd; padding:10px 8px; font-size:12px; font-weight:bold; text-align:right;">Balance (₹)</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        ${rowsHtml}
-                        <tr style="background-color: #fcfcfd;">
-                            <td colspan="5" style="border:1px solid #ddd; padding:15px 12px; font-size:13px; font-weight:800; text-align:right;">GRAND TOTAL PENDING:</td>
-                            <td style="border:1px solid #ddd; padding:15px 12px; font-size:14px; font-weight:900; color:#ef4444; text-align:right;">₹${grandTotal.toFixed(2)}</td>
-                        </tr>
-                    </tbody>
+                <table style="width:100%;border-collapse:collapse;table-layout:fixed;">
+                    <thead><tr>
+                        <th style="background:#f2f2f2;border:1px solid #ddd;padding:8px;font-size:11px;text-align:left;width:9%;">Date</th>
+                        <th style="background:#f2f2f2;border:1px solid #ddd;padding:8px;font-size:11px;text-align:left;width:12%;">Order ID</th>
+                        <th style="background:#f2f2f2;border:1px solid #ddd;padding:8px;font-size:11px;text-align:left;width:15%;">Client Name</th>
+                        <th style="background:#f2f2f2;border:1px solid #ddd;padding:8px;font-size:11px;text-align:left;width:12%;">Contact</th>
+                        <th style="background:#f2f2f2;border:1px solid #ddd;padding:8px;font-size:11px;text-align:left;width:42%;">Work Details & Reference Photos</th>
+                        <th style="background:#f2f2f2;border:1px solid #ddd;padding:8px;font-size:11px;text-align:right;width:10%;">Balance (₹)</th>
+                    </tr></thead>
+                    <tbody>${rowsHtml}
+                    <tr style="background:#fcfcfd;">
+                        <td colspan="5" style="border:1px solid #ddd;padding:12px;font-size:12px;font-weight:800;text-align:right;">GRAND TOTAL PENDING:</td>
+                        <td style="border:1px solid #ddd;padding:12px;font-size:13px;font-weight:900;color:#ef4444;text-align:right;">₹${grandTotal.toFixed(2)}</td>
+                    </tr></tbody>
                 </table>
-            </div>
-        `;
-
-        // PDF Generation config
+            </div>`;
         const opt = {
-            margin: [0.5, 0.5, 0.5, 0.5],
+            margin: [0.4, 0.4, 0.4, 0.4],
             filename: `Pending_Client_Dues_${Date.now()}.pdf`,
-            image: { type: 'jpeg', quality: 1.0 },
-            html2canvas: { scale: 2, useCORS: true, letterRendering: true },
-            jsPDF: { unit: 'in', format: 'a4', orientation: 'landscape' } // Kept as landscape for proper width
+            image: { type: 'jpeg', quality: 0.98 },
+            html2canvas: { scale: 2, useCORS: true, allowTaint: false, letterRendering: true },
+            jsPDF: { unit: 'in', format: 'a4', orientation: 'landscape' }
         };
-
-        // Pass HTML string directly to bypass DOM off-screen bugs
-        html2pdf().set(opt).from(fullHtml).save();
+        try { await html2pdf().set(opt).from(fullHtml).save(); }
+        catch (e) { console.error('Pending Client Dues PDF generation failed', e); alert('Could not generate the PDF. Please try again.'); }
     }
 
     function downloadPRClientExcel() {
