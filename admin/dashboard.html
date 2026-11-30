@@ -4290,7 +4290,7 @@ function fetchOrderForAllotment() {
         if (!currentPRClientData || currentPRClientData.length === 0) {
             return alert("No data available to download.");
         }
-        showToast("Preparing Pending Client Dues PDF with reference photos...");
+        showToast("Preparing Pending Client Dues PDF with all reference photos...");
         let grandTotal = 0;
         let rowsHtml = '';
         for (const o of currentPRClientData) {
@@ -4299,58 +4299,63 @@ function fetchOrderForAllotment() {
             const dateStr = o.date ? new Date(o.date).toLocaleDateString() : 'N/A';
             const detailedWork = getDetailedWorkString(o);
             let photosHtml = '';
-            const items = getIamBillItems(o);
-            for (const item of items) {
-                if (!item.imagePath) continue;
+            const items = getIamBillItems(o) || [];
+            // Include every work item photo for this order, not only the first image.
+            for (let idx = 0; idx < items.length; idx++) {
+                const item = items[idx];
+                if (!item || !item.imagePath) continue;
                 try {
                     const { data, error } = await supabaseClient.storage.from(IAM_WORK_IMAGE_BUCKET).createSignedUrl(item.imagePath, 3600);
                     if (!error && data?.signedUrl) {
-                        photosHtml += `<div style="margin:8px 0;page-break-inside:avoid;"><div style="font-size:11px;font-weight:bold;margin-bottom:4px;">${iamEsc(item.desc || 'Work reference')}</div><img src="${data.signedUrl}" crossorigin="anonymous" style="max-width:220px;max-height:160px;object-fit:contain;border:1px solid #ddd;padding:4px;" /></div>`;
+                        photosHtml += `<div style="display:inline-block;width:140px;max-width:140px;vertical-align:top;margin:5px;padding:5px;border:1px solid #ddd;box-sizing:border-box;page-break-inside:avoid;break-inside:avoid;"><div style="font-size:9px;font-weight:bold;margin-bottom:4px;word-wrap:break-word;">${iamEsc(item.desc || `Work ${idx + 1}`)}</div><img src="${data.signedUrl}" crossorigin="anonymous" style="display:block;width:130px;max-width:100%;max-height:110px;object-fit:contain;" /></div>`;
                     }
                 } catch (e) { console.warn('Could not add reference photo to Pending Client Dues PDF', e); }
             }
+            const workAndPhotos = `<div style="font-size:10px;line-height:1.35;overflow-wrap:anywhere;">${iamEsc(detailedWork || '—')}</div>${photosHtml ? `<div style="margin-top:5px;display:flex;flex-wrap:wrap;align-items:flex-start;">${photosHtml}</div>` : ''}`;
             rowsHtml += `
-                <tr>
-                    <td style="border:1px solid #ddd;padding:8px;font-size:11px;vertical-align:top;">${dateStr}</td>
-                    <td style="border:1px solid #ddd;padding:8px;font-size:11px;vertical-align:top;"><strong>${iamEsc(o.orderId || 'N/A')}</strong></td>
-                    <td style="border:1px solid #ddd;padding:8px;font-size:11px;vertical-align:top;">${iamEsc(o.client || 'N/A')}</td>
-                    <td style="border:1px solid #ddd;padding:8px;font-size:11px;vertical-align:top;">${iamEsc(o.phone || 'N/A')}</td>
-                    <td style="border:1px solid #ddd;padding:8px;font-size:11px;line-height:1.4;vertical-align:top;">${iamEsc(detailedWork)}${photosHtml || ''}</td>
-                    <td style="border:1px solid #ddd;padding:8px;font-size:11px;text-align:right;color:#ef4444;font-weight:bold;vertical-align:top;">₹${bal.toFixed(2)}</td>
+                <tr style="page-break-inside:avoid;break-inside:avoid;">
+                    <td style="border:1px solid #ddd;padding:5px;font-size:9px;vertical-align:top;overflow-wrap:anywhere;">${iamEsc(dateStr)}</td>
+                    <td style="border:1px solid #ddd;padding:5px;font-size:9px;vertical-align:top;overflow-wrap:anywhere;"><strong>${iamEsc(o.orderId || 'N/A')}</strong></td>
+                    <td style="border:1px solid #ddd;padding:5px;font-size:9px;vertical-align:top;overflow-wrap:anywhere;">${iamEsc(o.client || 'N/A')}</td>
+                    <td style="border:1px solid #ddd;padding:5px;font-size:9px;vertical-align:top;overflow-wrap:anywhere;">${iamEsc(o.phone || 'N/A')}</td>
+                    <td style="border:1px solid #ddd;padding:5px;font-size:9px;line-height:1.35;vertical-align:top;overflow-wrap:anywhere;">${workAndPhotos}</td>
+                    <td style="border:1px solid #ddd;padding:5px;font-size:9px;text-align:right;color:#ef4444;font-weight:bold;vertical-align:top;white-space:nowrap;">₹${bal.toFixed(2)}</td>
                 </tr>`;
         }
         const fullHtml = `
-            <div style="padding:20px;font-family:Arial,sans-serif;color:#111;background:#fff;width:1100px;">
-                <div style="text-align:center;margin-bottom:20px;border-bottom:2px solid #f26522;padding-bottom:15px;">
-                    <h2 style="color:#f26522;font-size:26px;margin:0 0 5px;">iam des!gns</h2>
-                    <h3 style="color:#333;font-size:18px;margin:0 0 5px;">Pending Client Dues Report</h3>
-                    <p style="color:#666;font-size:12px;margin:0;">Generated on: ${new Date().toLocaleString()}</p>
+            <div style="padding:8px;font-family:Arial,sans-serif;color:#111;background:#fff;width:100%;max-width:100%;box-sizing:border-box;overflow:hidden;">
+                <div style="text-align:center;margin-bottom:12px;border-bottom:2px solid #f26522;padding-bottom:10px;">
+                    <h2 style="color:#f26522;font-size:22px;margin:0 0 4px;">iam des!gns</h2>
+                    <h3 style="color:#333;font-size:15px;margin:0 0 4px;">Pending Client Dues Report</h3>
+                    <p style="color:#666;font-size:10px;margin:0;">Generated on: ${new Date().toLocaleString()}</p>
                 </div>
-                <table style="width:100%;border-collapse:collapse;table-layout:fixed;">
+                <table style="width:100%;max-width:100%;border-collapse:collapse;table-layout:fixed;">
                     <thead><tr>
-                        <th style="background:#f2f2f2;border:1px solid #ddd;padding:8px;font-size:11px;text-align:left;width:9%;">Date</th>
-                        <th style="background:#f2f2f2;border:1px solid #ddd;padding:8px;font-size:11px;text-align:left;width:12%;">Order ID</th>
-                        <th style="background:#f2f2f2;border:1px solid #ddd;padding:8px;font-size:11px;text-align:left;width:15%;">Client Name</th>
-                        <th style="background:#f2f2f2;border:1px solid #ddd;padding:8px;font-size:11px;text-align:left;width:12%;">Contact</th>
-                        <th style="background:#f2f2f2;border:1px solid #ddd;padding:8px;font-size:11px;text-align:left;width:42%;">Work Details & Reference Photos</th>
-                        <th style="background:#f2f2f2;border:1px solid #ddd;padding:8px;font-size:11px;text-align:right;width:10%;">Balance (₹)</th>
+                        <th style="background:#f2f2f2;border:1px solid #ddd;padding:5px;font-size:9px;text-align:left;width:9%;">Date</th>
+                        <th style="background:#f2f2f2;border:1px solid #ddd;padding:5px;font-size:9px;text-align:left;width:14%;">Order ID</th>
+                        <th style="background:#f2f2f2;border:1px solid #ddd;padding:5px;font-size:9px;text-align:left;width:16%;">Client Name</th>
+                        <th style="background:#f2f2f2;border:1px solid #ddd;padding:5px;font-size:9px;text-align:left;width:11%;">Contact</th>
+                        <th style="background:#f2f2f2;border:1px solid #ddd;padding:5px;font-size:9px;text-align:left;width:40%;">Work Details & All Reference Photos</th>
+                        <th style="background:#f2f2f2;border:1px solid #ddd;padding:5px;font-size:9px;text-align:right;width:10%;">Balance (₹)</th>
                     </tr></thead>
                     <tbody>${rowsHtml}
-                    <tr style="background:#fcfcfd;">
-                        <td colspan="5" style="border:1px solid #ddd;padding:12px;font-size:12px;font-weight:800;text-align:right;">GRAND TOTAL PENDING:</td>
-                        <td style="border:1px solid #ddd;padding:12px;font-size:13px;font-weight:900;color:#ef4444;text-align:right;">₹${grandTotal.toFixed(2)}</td>
+                    <tr style="background:#fcfcfd;page-break-inside:avoid;">
+                        <td colspan="5" style="border:1px solid #ddd;padding:8px;font-size:10px;font-weight:800;text-align:right;">GRAND TOTAL PENDING:</td>
+                        <td style="border:1px solid #ddd;padding:8px;font-size:11px;font-weight:900;color:#ef4444;text-align:right;white-space:nowrap;">₹${grandTotal.toFixed(2)}</td>
                     </tr></tbody>
                 </table>
             </div>`;
         const opt = {
-            margin: [0.4, 0.4, 0.4, 0.4],
+            margin: [0.25, 0.25, 0.25, 0.25],
             filename: `Pending_Client_Dues_${Date.now()}.pdf`,
             image: { type: 'jpeg', quality: 0.98 },
-            html2canvas: { scale: 2, useCORS: true, allowTaint: false, letterRendering: true },
-            jsPDF: { unit: 'in', format: 'a4', orientation: 'landscape' }
+            html2canvas: { scale: 2, useCORS: true, allowTaint: false, letterRendering: true, windowWidth: 1100 },
+            jsPDF: { unit: 'in', format: 'a4', orientation: 'landscape' },
+            pagebreak: { mode: ['css', 'legacy'], avoid: ['tr', '.photo-card'] }
         };
-        try { await html2pdf().set(opt).from(fullHtml).save(); }
-        catch (e) { console.error('Pending Client Dues PDF generation failed', e); alert('Could not generate the PDF. Please try again.'); }
+        try {
+            await html2pdf().set(opt).from(fullHtml).save();
+        } catch (e) { console.error('Pending Client Dues PDF generation failed', e); alert('Could not generate the PDF. Please try again.'); }
     }
 
     function downloadPRClientExcel() {
