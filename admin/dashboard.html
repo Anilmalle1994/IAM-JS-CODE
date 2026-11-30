@@ -1610,7 +1610,8 @@
         const topbar = document.querySelector('.topbar');
         if (topbar) topbar.style.justifyContent = 'space-between';
 
-        applyTimeBasedThemeAndGreeting();\n        document.body.classList.remove('night-theme');
+        applyTimeBasedThemeAndGreeting();
+        document.body.classList.remove('night-theme');
 
         document.querySelectorAll('.view-section').forEach(el => {
             el.classList.remove('active');
@@ -1978,18 +1979,17 @@
         btn.addEventListener('click', (e) => {
             e.preventDefault();
             
+            const targetId = btn.getAttribute('data-target');
+            if (isSaiRestrictedUser && !SAI_ALLOWED_VIEWS.includes(targetId)) {
+                showToast('Access restricted for this account.');
+                return;
+            }
             document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
             
             document.querySelectorAll('.view-section').forEach(s => {
                 s.classList.remove('active');
                 s.style.display = 'none'; 
             });
-            
-            const targetId = btn.getAttribute('data-target');
-            if (isSaiRestrictedUser && !SAI_ALLOWED_VIEWS.includes(targetId)) {
-                showToast('Access restricted for this account.');
-                return;
-            }
             const targetElem = document.getElementById(targetId);
             if(targetElem) {
                 targetElem.classList.add('active');
