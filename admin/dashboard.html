@@ -4287,76 +4287,54 @@ function fetchOrderForAllotment() {
         });
     }
     async function downloadPRClientPDF() {
-        if (!currentPRClientData || currentPRClientData.length === 0) {
-            return alert("No data available to download.");
-        }
-        showToast("Preparing A4 Pending Client Dues PDF with all reference photos...");
-        let grandTotal = 0;
-        let orderBlocks = '';
+        if (!currentPRClientData || currentPRClientData.length === 0) return alert("No data available to download.");
+        showToast("Preparing neatly formatted A4 report with reference photos...");
+        let grandTotal = 0, orderBlocks = '';
+        const resolvePhotoPaths = item => {
+            const paths = Array.isArray(item.imagePaths) ? item.imagePaths : (item.imagePath ? [item.imagePath] : []);
+            return [...new Set(paths.filter(Boolean))];
+        };
         for (const o of currentPRClientData) {
-            const bal = parseFloat(o.balance) || 0;
-            grandTotal += bal;
+            const bal = parseFloat(o.balance) || 0; grandTotal += bal;
             const dateStr = o.date ? new Date(o.date).toLocaleDateString() : 'N/A';
-            const items = getIamBillItems(o) || [];
-            let workBlocks = '';
+            const items = getIamBillItems(o) || []; let workBlocks = '';
             for (let idx = 0; idx < items.length; idx++) {
-                const item = items[idx];
-                if (!item) continue;
-                let photoHtml = '';
-                if (item.imagePath) {
+                const item = items[idx]; if (!item) continue;
+                const desc = item.desc || `Work ${idx + 1}`;
+                const meta = [item.size ? `Size: ${item.size}` : '', item.qty != null && item.qty !== '' ? `Qty: ${item.qty}` : '', item.amount != null ? `Amount: ₹${item.amount}` : ''].filter(Boolean).join(' | ');
+                let photos = '';
+                for (const path of resolvePhotoPaths(item)) {
                     try {
-                        const { data, error } = await supabaseClient.storage.from(IAM_WORK_IMAGE_BUCKET).createSignedUrl(item.imagePath, 3600);
-                        if (!error && data?.signedUrl) {
-                            photoHtml = `<div class="photo-wrap"><img class="ref-photo" src="${data.signedUrl}" crossorigin="anonymous" alt="Reference photo"></div>`;
-                        }
+                        const { data, error } = await supabaseClient.storage.from(IAM_WORK_IMAGE_BUCKET).createSignedUrl(path, 3600);
+                        if (!error && data?.signedUrl) photos += `<img class="ref-photo" src="${data.signedUrl}" crossorigin="anonymous" alt="Reference photo">`;
                     } catch (e) { console.warn('Could not add reference photo to Pending Client Dues PDF', e); }
                 }
-                const desc = item.desc || `Work ${idx + 1}`;
-                const meta = [item.size ? `Size: ${item.size}` : '', item.qty != null ? `Qty: ${item.qty}` : '', item.amount != null ? `Amount: ₹${item.amount}` : ''].filter(Boolean).join(' | ');
-                workBlocks += `<div class="work-item"><div class="work-text"><strong>${iamEsc(desc)}</strong>${meta ? `<div class="work-meta">${iamEsc(meta)}</div>` : ''}</div>${photoHtml}</div>`;
+                workBlocks += `<div class="work-item"><div class="work-text"><div class="work-desc">${iamEsc(desc)}</div>${meta ? `<div class="work-meta">${iamEsc(meta)}</div>` : ''}</div>${photos ? `<div class="photo-gallery">${photos}</div>` : ''}</div>`;
             }
             if (!workBlocks) workBlocks = `<div class="work-item"><div class="work-text">${iamEsc(getDetailedWorkString(o) || '—')}</div></div>`;
-            orderBlocks += `<section class="order-card"><div class="order-head"><div><strong>Order ID:</strong> ${iamEsc(o.orderId || 'N/A')}<br><strong>Date:</strong> ${iamEsc(dateStr)}</div><div><strong>Client:</strong> ${iamEsc(o.client || 'N/A')}<br><strong>Contact:</strong> ${iamEsc(o.phone || 'N/A')}</div><div class="order-balance"><strong>Balance Due</strong><br>₹${bal.toFixed(2)}</div></div><div class="works-title">Work Details & Reference Photos</div>${workBlocks}</section>`;
+            orderBlocks += `<section class="order-card"><div class="order-head"><div class="order-id-date"><strong>Order ID:</strong> ${iamEsc(o.orderId || 'N/A')}<br><strong>Date:</strong> ${iamEsc(dateStr)}</div><div class="order-client"><strong>Client:</strong> ${iamEsc(o.client || 'N/A')}<br><strong>Contact:</strong> ${iamEsc(o.phone || 'N/A')}</div><div class="order-balance"><strong>Balance Due</strong><br>₹${bal.toFixed(2)}</div></div><div class="works-title">Work Details & Reference Photos</div>${workBlocks}</section>`;
         }
-        const fullHtml = `<div id="pending-dues-pdf" style="font-family:Arial,sans-serif;color:#111;background:#fff;width:10.55in;max-width:10.55in;box-sizing:border-box;padding:0;margin:0;">
-          <header><h1>iam des!gns</h1><h2>Pending Client Dues Report</h2><p>Generated on: ${new Date().toLocaleString()}</p></header>
-          ${orderBlocks}
-          <div class="grand-total">GRAND TOTAL PENDING: <span>₹${grandTotal.toFixed(2)}</span></div>
-        </div>`;
-        const opt = {
-            margin: [0.35, 0.35, 0.35, 0.35],
-            filename: `Pending_Client_Dues_${Date.now()}.pdf`,
-            image: { type: 'jpeg', quality: 0.98 },
-            html2canvas: { scale: 2, useCORS: true, allowTaint: false, letterRendering: true, backgroundColor: '#ffffff' },
-            jsPDF: { unit: 'in', format: 'a4', orientation: 'landscape' },
-            pagebreak: { mode: ['css', 'legacy'], avoid: ['.work-item', '.photo-wrap', '.order-head'] }
-        };
+        const fullHtml = `<div id="pending-dues-pdf"><header><h1>iam des!gns</h1><h2>Pending Client Dues Report</h2><p>Generated on: ${new Date().toLocaleString()}</p></header>${orderBlocks}<div class="grand-total">GRAND TOTAL PENDING: <span>₹${grandTotal.toFixed(2)}</span></div></div>`;
         const style = `<style>
-          #pending-dues-pdf{width:10.55in!important;max-width:10.55in!important;}
-          header{text-align:center;border-bottom:2px solid #f26522;padding:0 0 8px;margin:0 0 12px;}
-          header h1{color:#f26522;font-size:22px;margin:0 0 3px;} header h2{font-size:15px;color:#333;margin:0 0 3px;} header p{font-size:9px;color:#666;margin:0;}
-          .order-card{border:1px solid #cfcfcf;border-radius:4px;margin:0 0 10px;padding:8px;box-sizing:border-box;width:100%;page-break-inside:auto;break-inside:auto;}
-          .order-head{display:grid;grid-template-columns:42% 42% 16%;gap:8px;font-size:10px;line-height:1.5;padding-bottom:7px;border-bottom:1px solid #ddd;page-break-inside:avoid;break-inside:avoid;}
-          .order-balance{text-align:right;color:#d92d20;font-weight:bold;white-space:nowrap;}
-          .works-title{font-weight:bold;font-size:10px;margin:7px 0 5px;color:#333;}
-          .work-item{display:flex;flex-direction:row;align-items:flex-start;gap:10px;border-top:1px solid #eee;padding:7px 0;page-break-inside:avoid;break-inside:avoid;width:100%;box-sizing:border-box;}
-          .work-text{flex:1;min-width:0;font-size:10px;line-height:1.4;overflow-wrap:anywhere;}
-          .work-meta{font-size:9px;color:#555;margin-top:3px;}
-          .photo-wrap{width:2.15in;max-width:2.15in;flex:0 0 2.15in;box-sizing:border-box;page-break-inside:avoid;break-inside:avoid;}
-          .ref-photo{display:block;width:100%;max-width:2.15in;height:auto;max-height:2.2in;object-fit:contain;border:1px solid #ddd;padding:3px;box-sizing:border-box;}
-          .grand-total{border:1px solid #bbb;padding:10px;text-align:right;font-size:12px;font-weight:bold;margin-top:10px;page-break-inside:avoid;break-inside:avoid;}.grand-total span{color:#d92d20;margin-left:15px;}
-          *{box-sizing:border-box;}
+          #pending-dues-pdf{font-family:Arial,sans-serif;color:#111;background:#fff;width:10.85in;max-width:10.85in;box-sizing:border-box;padding:0;margin:0;}
+          header{text-align:center;border-bottom:2px solid #f26522;padding:0 0 8px;margin:0 0 12px;} header h1{color:#f26522;font-size:22px;margin:0 0 3px;} header h2{font-size:15px;color:#333;margin:0 0 3px;} header p{font-size:9px;color:#666;margin:0;}
+          .order-card{border:1px solid #ccc;border-radius:4px;margin:0 0 10px;padding:8px;box-sizing:border-box;width:100%;break-inside:auto;page-break-inside:auto;}
+          .order-head{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr) minmax(110px,.55fr);gap:10px;font-size:10px;line-height:1.45;padding-bottom:7px;border-bottom:1px solid #ddd;align-items:start;}
+          .order-balance{text-align:right;color:#d92d20;font-weight:bold;white-space:nowrap;}.works-title{font-weight:bold;font-size:10px;margin:7px 0 4px;color:#333;}
+          .work-item{display:flex;flex-wrap:wrap;align-items:flex-start;gap:8px;border-top:1px solid #eee;padding:7px 0;width:100%;box-sizing:border-box;break-inside:avoid;page-break-inside:avoid;}
+          .work-text{flex:1 1 2.5in;min-width:0;font-size:10px;line-height:1.4;overflow-wrap:anywhere;}.work-desc{font-weight:600;}.work-meta{font-size:9px;color:#555;margin-top:3px;}
+          .photo-gallery{display:flex;flex:1 1 3in;flex-wrap:wrap;gap:6px;min-width:0;align-items:flex-start;}.ref-photo{display:block;width:1.55in;height:1.45in;max-width:1.55in;object-fit:contain;border:1px solid #ddd;padding:2px;box-sizing:border-box;background:#fff;}
+          .grand-total{border:1px solid #bbb;padding:9px;text-align:right;font-size:12px;font-weight:bold;margin-top:10px;break-inside:avoid;page-break-inside:avoid;}.grand-total span{color:#d92d20;margin-left:12px;}
+          *{box-sizing:border-box;} img{max-width:100%;}
         </style>`;
+        const opt={margin:[0.28,0.3,0.28,0.3],filename:`Pending_Client_Dues_${Date.now()}.pdf`,image:{type:'jpeg',quality:0.98},html2canvas:{scale:2,useCORS:true,allowTaint:false,letterRendering:true,backgroundColor:'#ffffff'},jsPDF:{unit:'in',format:'a4',orientation:'landscape'},pagebreak:{mode:['css','legacy'],avoid:['.work-item','.photo-gallery','.order-head']}};
+        let container;
         try {
-            const container = document.createElement('div');
-            container.innerHTML = style + fullHtml;
-            container.style.position = 'fixed'; container.style.left = '-12000px'; container.style.top = '0'; container.style.background = '#fff';
-            document.body.appendChild(container);
-            const imgs = Array.from(container.querySelectorAll('img'));
-            await Promise.all(imgs.map(img => new Promise(resolve => { if (img.complete) return resolve(); img.onload = resolve; img.onerror = resolve; setTimeout(resolve, 8000); })));
+            container=document.createElement('div');container.innerHTML=style+fullHtml;container.style.position='fixed';container.style.left='-12000px';container.style.top='0';container.style.background='#fff';document.body.appendChild(container);
+            const imgs=Array.from(container.querySelectorAll('img'));await Promise.all(imgs.map(img=>new Promise(resolve=>{if(img.complete)return resolve();img.onload=resolve;img.onerror=resolve;setTimeout(resolve,10000);}))); 
             await html2pdf().set(opt).from(container.querySelector('#pending-dues-pdf')).save();
-            document.body.removeChild(container);
-        } catch (e) { console.error('Pending Client Dues PDF generation failed', e); alert('Could not generate the PDF. Please try again.'); }
+        } catch(e){console.error('Pending Client Dues PDF generation failed',e);alert('Could not generate the PDF. Please try again.');}
+        finally {if(container?.parentNode)container.parentNode.removeChild(container);}
     }
 
     function downloadPRClientExcel() {
