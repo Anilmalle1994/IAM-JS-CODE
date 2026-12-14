@@ -81,7 +81,7 @@
     .top-nav a.active { background: var(--dark); color: var(--white); }
 
     .admin-profile { display: flex; align-items: center; gap: 12px; flex-shrink: 0;}
-    .header-icon { background: var(--white); width: 38px; height: 38px; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; box-shadow: 0 2px 10px rgba(0,0,0,0.02); font-size: 15px; transition: background 0.3s ease;}
+    .header-icon { border: 0; background: var(--white); width: 38px; height: 38px; border-radius: 50%; display: flex; align-items: center; justify-content: center; cursor: pointer; box-shadow: 0 2px 10px rgba(0,0,0,0.02); font-size: 15px; transition: background 0.3s ease;}
     .profile-chip { background: var(--white); display: flex; align-items: center; gap: 8px; padding: 5px 12px 5px 5px; border-radius: 30px; box-shadow: 0 2px 10px rgba(0,0,0,0.02); transition: background 0.3s ease;}
     .profile-chip span.avatar { background: var(--primary); color: var(--white); width: 30px; height: 30px; display: flex; align-items: center; justify-content: center; border-radius: 50%; font-weight: 600; font-size: 12px;}
     .profile-chip #user-email { font-size: 12px; font-weight: 500; color: var(--dark); max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;}
@@ -261,6 +261,23 @@
 
     body.night-theme { --light-gray:#f7f8fa; --white:#ffffff; --dark:#111111; --gray:#6b7280; background-color:#f7f8fa; color:#111111; background-image:none; }
     body.night-theme input, body.night-theme select, body.night-theme textarea { background:#fcfcfd; color:#111; border-color:#e5e7eb; }
+
+    /* Global order/customer search */
+    .global-search-modal { display:none; position:fixed; inset:0; z-index:5000; background:rgba(17,17,17,.48); backdrop-filter:blur(5px); padding:18px; align-items:flex-start; justify-content:center; }
+    .global-search-modal.open { display:flex; }
+    .global-search-panel { width:min(760px,100%); margin-top:min(9vh,80px); background:#fff; border-radius:18px; box-shadow:0 24px 70px rgba(0,0,0,.22); overflow:hidden; max-height:82vh; display:flex; flex-direction:column; }
+    .global-search-head { padding:18px 20px; border-bottom:1px solid #eee; display:flex; align-items:center; gap:12px; }
+    .global-search-head input { flex:1; min-width:0; border:0; outline:0; font-size:16px; padding:9px 4px; color:#111; background:transparent; }
+    .global-search-close { border:0; background:#f3f4f6; width:34px; height:34px; border-radius:50%; cursor:pointer; font-size:18px; }
+    .global-search-hint { padding:10px 20px; color:#777; font-size:12px; background:#fafafa; }
+    .global-search-results { overflow:auto; padding:8px 12px 14px; }
+    .global-search-result { display:block; width:100%; text-align:left; border:1px solid #eee; background:#fff; border-radius:12px; padding:13px 15px; margin:7px 0; cursor:pointer; transition:.18s; }
+    .global-search-result:hover { border-color:var(--primary); background:#fffaf7; transform:translateY(-1px); }
+    .global-search-result strong { color:#171717; font-size:13px; }
+    .global-search-result small { display:block; color:#6b7280; margin-top:5px; font-size:12px; line-height:1.5; }
+    .global-search-empty { padding:28px 16px; text-align:center; color:#777; font-size:13px; }
+    @media(max-width:768px) { .global-search-modal { padding:10px; } .global-search-panel { margin-top:5vh; max-height:88vh; } .global-search-head { padding:13px; } }
+
 </style>
 </head>
 <body>
@@ -314,7 +331,7 @@
         </div>
         
         <div class="admin-profile">
-            <div class="header-icon admin-nav-item" title="Search">🔍</div>
+            <button type="button" class="header-icon admin-nav-item" id="global-search-open" title="Search by customer name, phone number or Order ID" aria-label="Search orders">🔍</button>
             <div class="header-icon admin-nav-item" title="Notifications">🔔</div>
             
             <div class="profile-wrapper" id="profile-menu-toggle" style="position: relative; cursor: pointer;">
@@ -4924,5 +4941,112 @@ const today = new Date();
         resetWorkRows();
 checkAuth();
 </script>
+
+    <div class="global-search-modal" id="global-search-modal" role="dialog" aria-modal="true" aria-label="Search orders and customers">
+        <div class="global-search-panel">
+            <div class="global-search-head">
+                <span aria-hidden="true">🔎</span>
+                <input id="global-search-input" type="search" autocomplete="off" placeholder="Search by customer name, phone number or Order ID..." />
+                <button type="button" class="global-search-close" id="global-search-close" aria-label="Close search">×</button>
+            </div>
+            <div class="global-search-hint">Searches all orders currently loaded from your Supabase database. You can enter a full or partial name, phone number, or Order ID.</div>
+            <div class="global-search-results" id="global-search-results"><div class="global-search-empty">Start typing to search orders.</div></div>
+        </div>
+    </div>
+
+
+<script>
+(function initGlobalOrderSearch() {
+    const modal = document.getElementById('global-search-modal');
+    const input = document.getElementById('global-search-input');
+    const results = document.getElementById('global-search-results');
+    const openButton = document.getElementById('global-search-open');
+    const closeButton = document.getElementById('global-search-close');
+    if (!modal || !input || !results || !openButton || !closeButton) return;
+
+    const escapeHtml = value => String(value == null ? '' : value).replace(/[&<>"']/g, ch => ({
+        '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
+    }[ch]));
+
+    function openSearch() {
+        modal.classList.add('open');
+        input.value = '';
+        results.innerHTML = '<div class="global-search-empty">Start typing to search orders.</div>';
+        setTimeout(() => input.focus(), 30);
+    }
+    function closeSearch() {
+        modal.classList.remove('open');
+        input.value = '';
+    }
+
+    function runSearch() {
+        const query = input.value.trim().toLowerCase();
+        if (!query) {
+            results.innerHTML = '<div class="global-search-empty">Start typing to search orders.</div>';
+            return;
+        }
+        const digits = query.replace(/\D/g, '');
+        const orders = Object.values(typeof appData !== 'undefined' && appData.orders ? appData.orders : {});
+        const matches = orders.filter(order => {
+            const id = String(order.orderId || order.orderid || order.id || '').toLowerCase();
+            const name = String(order.client || order.client_name || '').toLowerCase();
+            const phone = String(order.phone || order.contact || order.mobile || '');
+            const phoneDigits = phone.replace(/\D/g, '');
+            const idMatch = id.includes(query);
+            const nameMatch = name.includes(query);
+            const phoneMatch = digits.length > 0 && phoneDigits.includes(digits);
+            return idMatch || nameMatch || phoneMatch;
+        }).sort((a,b) => {
+            const aExact = [a.orderId, a.client, a.phone].some(v => String(v || '').toLowerCase() === query);
+            const bExact = [b.orderId, b.client, b.phone].some(v => String(v || '').toLowerCase() === query);
+            return Number(bExact) - Number(aExact) || String(b.date || '').localeCompare(String(a.date || ''));
+        }).slice(0, 50);
+
+        if (!matches.length) {
+            results.innerHTML = '<div class="global-search-empty">No matching customer or order found.</div>';
+            return;
+        }
+        results.innerHTML = matches.map(order => {
+            const id = order.orderId || order.orderid || order.id || 'N/A';
+            const name = order.client || order.client_name || 'Unknown customer';
+            const phone = order.phone || order.contact || order.mobile || 'No phone';
+            const work = order.work || 'Work details not available';
+            const status = String(order.status || 'pending').replace(/_/g, ' ');
+            const balance = Number.parseFloat(order.balance || 0) || 0;
+            return `<button type="button" class="global-search-result" data-order-id="${escapeHtml(id)}">
+                <strong>${escapeHtml(name)} · ${escapeHtml(id)}</strong>
+                <small>📞 ${escapeHtml(phone)} &nbsp; · &nbsp; ${escapeHtml(work)}<br>Status: ${escapeHtml(status)} &nbsp; · &nbsp; Balance: ₹${balance.toFixed(2)}</small>
+            </button>`;
+        }).join('');
+
+        results.querySelectorAll('.global-search-result').forEach(button => {
+            button.addEventListener('click', () => {
+                const orderId = button.getAttribute('data-order-id');
+                closeSearch();
+                const allOrdersNav = document.querySelector('[data-target="all-orders"]');
+                if (allOrdersNav) allOrdersNav.click();
+                const idFilter = document.getElementById('ao-filt-id');
+                if (idFilter) {
+                    idFilter.value = orderId;
+                    if (typeof renderAllOrders === 'function') renderAllOrders();
+                }
+            });
+        });
+    }
+
+    openButton.addEventListener('click', openSearch);
+    closeButton.addEventListener('click', closeSearch);
+    input.addEventListener('input', runSearch);
+    modal.addEventListener('click', event => { if (event.target === modal) closeSearch(); });
+    document.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && modal.classList.contains('open')) closeSearch();
+        if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
+            event.preventDefault();
+            openSearch();
+        }
+    });
+})();
+</script>
+
 </body>
 </html>
