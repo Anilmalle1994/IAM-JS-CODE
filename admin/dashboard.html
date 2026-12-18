@@ -2047,52 +2047,70 @@
 
     async function loadAppData() {
         try {
+            // Render cached/local data immediately so the dashboard does not look frozen.
             try {
                 const localOrders = JSON.parse(localStorage.getItem('iam_orders') || localStorage.getItem('orders') || '[]');
                 if (Array.isArray(localOrders)) {
                     localOrders.forEach(o => appData.orders[o.orderId || o.id] = o);
-                } else {
+                } else if (localOrders && typeof localOrders === 'object') {
                     Object.assign(appData.orders, localOrders);
                 }
                 appData.vendors = JSON.parse(localStorage.getItem('iam_vendors') || localStorage.getItem('vendors') || '[]');
                 appData.staff = JSON.parse(localStorage.getItem('iam_staff') || localStorage.getItem('staff') || '[]');
                 appData.vendorAllotmentsHistory = JSON.parse(localStorage.getItem('iam_vendor_history') || localStorage.getItem('vendor_allotments_history') || '[]');
-            } catch(e) { 
-                console.warn("Local storage recovery skipped:", e); 
+            } catch (e) {
+                console.warn('Local storage recovery skipped:', e);
             }
 
-            const { data: orders, error: oError } = await supabaseClient.from('orders').select('*');
-            if (oError) {
-                alert("Supabase Orders Error: " + oError.message + "\n(Check RLS Policies or column names)");
-                console.error("Orders Error:", oError);
-            } else if (orders && orders.length > 0) {
-                appData.orders = {}; 
+            updateDashboardStats();
+            renderAllOrders();
+
+            // Fetch independent tables concurrently instead of waiting one-by-one.
+            const requests = await Promise.allSettled([
+                supabaseClient.from('orders').select('*').order('date', { ascending: false }),
+                supabaseClient.from('vendors').select('*'),
+                supabaseClient.from('staff').select('*'),
+                supabaseClient.from('vendor_allotments_history').select('*'),
+                supabaseClient.from('clients').select('*'),
+                supabaseClient.from('portfolio').select('*').order('id', { ascending: false }),
+                supabaseClient.from('team_members').select('*').order('id', { ascending: true })
+            ]);
+
+            const getResult = (index, label) => {
+                const result = requests[index];
+                if (result.status === 'rejected') {
+                    console.error(`${label} load failed:`, result.reason);
+                    return null;
+                }
+                if (result.value.error) {
+                    console.error(`${label} load failed:`, result.value.error);
+                    if (index === 0) alert('Supabase Orders Error: ' + result.value.error.message);
+                    return null;
+                }
+                return result.value.data || [];
+            };
+
+            const orders = getResult(0, 'Orders');
+            const vendors = getResult(1, 'Vendors');
+            const staff = getResult(2, 'Staff');
+            const history = getResult(3, 'Vendor history');
+            const logos = getResult(4, 'Client logos');
+            const portfolio = getResult(5, 'Portfolio');
+            const teamData = getResult(6, 'Team');
+
+            if (orders) {
+                appData.orders = {};
                 orders.forEach(o => {
-                    const keyId = o.orderId || o.orderid || o.id; 
+                    const keyId = o.orderId || o.orderid || o.id;
                     if (keyId) appData.orders[keyId] = o;
                 });
             }
-
-            const { data: vendors, error: vError } = await supabaseClient.from('vendors').select('*');
-            if (vError) alert("Vendors Error: " + vError.message);
-            else if (vendors && vendors.length > 0) appData.vendors = vendors;
-
-            const { data: staff, error: sError } = await supabaseClient.from('staff').select('*');
-            if (sError) alert("Staff Error: " + sError.message);
-            else if (staff && staff.length > 0) appData.staff = staff;
-
-            const { data: history, error: hError } = await supabaseClient.from('vendor_allotments_history').select('*');
-            if (hError) alert("Vendor History Error: " + hError.message);
-            else if (history && history.length > 0) appData.vendorAllotmentsHistory = history;
-
-            const { data: logos } = await supabaseClient.from('clients').select('*');
-            if (logos && logos.length > 0) appData.trustedLogos = logos;
-
-            const { data: portfolio } = await supabaseClient.from('portfolio').select('*').order('id', { ascending: false });
-            if (portfolio && portfolio.length > 0) appData.portfolioItems = portfolio;
-
-            const { data: teamData } = await supabaseClient.from('team_members').select('*').order('id', { ascending: true });
-            if (teamData && teamData.length > 0) appData.team = teamData;
+            if (vendors) appData.vendors = vendors;
+            if (staff) appData.staff = staff;
+            if (history) appData.vendorAllotmentsHistory = history;
+            if (logos) appData.trustedLogos = logos;
+            if (portfolio) appData.portfolioItems = portfolio;
+            if (teamData) appData.team = teamData;
 
             updateDashboardStats();
             renderAllOrders();
@@ -2102,19 +2120,18 @@
             renderStaffTable();
             updateAllVendorDropdowns();
             populateClientDatalist();
-            if (isSaiRestrictedUser) { initNewOrder(); }
+            if (isSaiRestrictedUser) initNewOrder();
             renderTrustedLogos();
             renderPortfolioItems();
             renderTeamTable();
-            
+
         } catch (err) {
-            console.error("Critical Data Load Error:", err.message);
-            alert("Critical Error connecting to Supabase: " + err.message);
-            
+            console.error('Critical Data Load Error:', err);
             updateDashboardStats();
             renderAllOrders();
             renderPRClient();
-            if (isSaiRestrictedUser) { initNewOrder(); }
+            if (isSaiRestrictedUser) initNewOrder();
+            alert('Could not fully refresh dashboard data: ' + (err.message || err));
         }
     }
 
@@ -2601,7 +2618,11 @@
                 if (!isNaN(seq) && seq > maxSeq) maxSeq = seq;
             }
         });
-        return `${datePrefix}${String(maxSeq + 1).padStart(3, '0')}`;
+        // Add a short random suffix so two tabs/users cannot generate the same
+        // daily sequence number before either one has refreshed from the database.
+        const suffix = (crypto.randomUUID ? crypto.randomUUID().slice(0, 4) :
+            Math.random().toString(36).slice(2, 6)).toUpperCase();
+        return `${datePrefix}${String(maxSeq + 1).padStart(3, '0')}-${suffix}`;
     }
 
     function nwWorkRowHTML() {
@@ -2660,32 +2681,54 @@
 
     async function uploadOrderWorkImages(orderId, items) {
         const uploadedPaths = [];
-        try {
-            for (let index = 0; index < items.length; index++) {
-                const item = items[index];
-                const file = item.imageFile;
-                delete item.imageFile;
-                if (!file) continue;
-                if (!file.type || !file.type.startsWith('image/')) throw new Error(`Work ${index + 1}: selected file is not an image.`);
-                if (file.size > 10 * 1024 * 1024) throw new Error(`Work ${index + 1}: image exceeds the 10 MB limit.`);
-                const extension = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
-                const safeOrderId = String(orderId).replace(/[^a-zA-Z0-9_-]/g, '_');
-                const path = `${safeOrderId}/${Date.now()}_${index + 1}_${Math.random().toString(36).slice(2, 8)}.${extension}`;
-                const { data, error } = await supabaseClient.storage.from(IAM_WORK_IMAGE_BUCKET).upload(path, file, {
-                    cacheControl: '3600', contentType: file.type, upsert: false
+        const safeOrderId = String(orderId).replace(/[^a-zA-Z0-9_-]/g, '_');
+
+        const jobs = items.map(async (item, index) => {
+            const file = item.imageFile;
+            delete item.imageFile;
+            if (!file) return null;
+
+            if (!file.type || !file.type.startsWith('image/')) {
+                throw new Error(`Work ${index + 1}: selected file is not an image.`);
+            }
+            if (file.size > 10 * 1024 * 1024) {
+                throw new Error(`Work ${index + 1}: image exceeds the 10 MB limit.`);
+            }
+
+            const extension = (file.name.split('.').pop() || 'jpg')
+                .toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
+            const uniquePart = (crypto.randomUUID ? crypto.randomUUID().slice(0, 8) :
+                Math.random().toString(36).slice(2, 10));
+            const path = `${safeOrderId}/${Date.now()}_${index + 1}_${uniquePart}.${extension}`;
+
+            const { data, error } = await supabaseClient.storage
+                .from(IAM_WORK_IMAGE_BUCKET)
+                .upload(path, file, {
+                    cacheControl: '3600',
+                    contentType: file.type,
+                    upsert: false
                 });
-                if (error) throw new Error(error.message || 'Image upload failed.');
-                item.imagePath = data.path;
-                item.imageName = file.name;
-                uploadedPaths.push(data.path);
-            }
-            return uploadedPaths;
-        } catch (error) {
+
+            if (error) throw new Error(`Work ${index + 1} image: ${error.message}`);
+            item.imagePath = data.path;
+            item.imageName = file.name;
+            uploadedPaths.push(data.path);
+            return data.path;
+        });
+
+        const results = await Promise.allSettled(jobs);
+        const failed = results.find(result => result.status === 'rejected');
+
+        if (failed) {
             if (uploadedPaths.length) {
-                await supabaseClient.storage.from(IAM_WORK_IMAGE_BUCKET).remove(uploadedPaths);
+                const { error: cleanupError } = await supabaseClient.storage
+                    .from(IAM_WORK_IMAGE_BUCKET).remove(uploadedPaths);
+                if (cleanupError) console.warn('Image cleanup failed:', cleanupError);
             }
-            throw error;
+            throw failed.reason;
         }
+
+        return uploadedPaths;
     }
 
     function resetWorkRows() {
@@ -2765,78 +2808,123 @@
     }
     
     async function saveNewOrder() {
-        const orderId = document.getElementById('nw-orderid').value;
+        const orderId = document.getElementById('nw-orderid').value.trim();
         const client = document.getElementById('nw-client').value.trim();
         const phone = document.getElementById('nw-phone').value.trim();
-        if(!client || phone.length < 7) return alert("Valid client and phone number required.");
+        const saveButton = document.querySelector('#new-order-form button[type="submit"], #new-order-form button[onclick*="saveNewOrder"]');
+
+        if (!client || phone.replace(/\D/g, '').length < 7) {
+            return alert('Valid client and phone number required.');
+        }
+        if (!orderId) return alert('Order ID is missing. Please refresh the form.');
+
+        if (saveButton) {
+            saveButton.disabled = true;
+            saveButton.dataset.originalText = saveButton.textContent;
+            saveButton.textContent = 'Saving Order...';
+        }
 
         const items = collectOrderItems();
-        const workString = items.map(i => i.desc).join(", ");
-        const workDetailsForWA = items.map(i => `🔹 ${i.desc} ${i.size ? '| Size: ' + i.size : ''} | Copies: ${i.qty}`).join("\n");
+        const workString = items.map(i => i.desc).join(', ');
+        const workDetailsForWA = items.map(i =>
+            `🔹 ${i.desc} ${i.size ? '| Size: ' + i.size : ''} | Copies: ${i.qty}`
+        ).join('\n');
+
         let uploadedImagePaths = [];
         try {
             uploadedImagePaths = await uploadOrderWorkImages(orderId, items);
-        } catch (uploadError) {
-            console.error('Work image upload failed:', uploadError);
-            return alert(`Could not upload the work reference photo. Check that the '${IAM_WORK_IMAGE_BUCKET}' Storage bucket and its upload policy are configured.\n\n${uploadError.message}`);
-        }
 
-        let payload = {
-            orderId, client, phone,
-            date: new Date().toISOString(),
-            work: workString,
-            amount: parseFloat(document.getElementById('nw-amount').value) || 0,
-            advance: parseFloat(document.getElementById('nw-advance').value) || 0,
-            balance: parseFloat(document.getElementById('nw-balance').value) || 0,
-            status: 'processing',
-            items: JSON.stringify(items)
-        };
+            const payload = {
+                orderId,
+                client,
+                phone,
+                date: new Date().toISOString(),
+                work: workString,
+                amount: parseFloat(document.getElementById('nw-amount').value) || 0,
+                advance: parseFloat(document.getElementById('nw-advance').value) || 0,
+                balance: parseFloat(document.getElementById('nw-balance').value) || 0,
+                status: 'processing',
+                // Supabase column `items` must be JSONB. Store an array, not JSON text.
+                items: items.map(({ imageFile, ...item }) => item)
+            };
 
-        let { error } = await supabaseClient.from('orders').insert([payload]);
-        if (error && /items/i.test(error.message || '') && uploadedImagePaths.length === 0) {
-            const fallback = Object.assign({}, payload);
-            delete fallback.items;
-            ({ error } = await supabaseClient.from('orders').insert([fallback]));
-        }
-        if (error) {
-            if (uploadedImagePaths.length) await supabaseClient.storage.from(IAM_WORK_IMAGE_BUCKET).remove(uploadedImagePaths);
-            return alert("Failed to save order: " + error.message + (uploadedImagePaths.length ? "\n\nThe uploaded reference images were cleaned up. Ensure the orders table has an 'items' column to save per-work image links." : ''));
-        }
+            const { data: insertedRows, error } = await supabaseClient
+                .from('orders').insert([payload]).select();
 
-        appData.orders[orderId] = payload;
-        showToast("Order Saved to Cloud!");
-        if ((parseFloat(payload.amount) || 0) > 0 && (parseFloat(payload.balance) || 0) <= 0) {
-            await autoIssueBill(payload);
-        }
+            if (error) {
+                if (uploadedImagePaths.length) {
+                    const { error: cleanupError } = await supabaseClient.storage
+                        .from(IAM_WORK_IMAGE_BUCKET).remove(uploadedImagePaths);
+                    if (cleanupError) console.warn('Image cleanup failed:', cleanupError);
+                }
+                if (error.code === '23505' || /duplicate key/i.test(error.message || '')) {
+                    throw new Error('This Order ID already exists. Please generate a fresh Order ID and save again.');
+                }
+                if (/items/i.test(error.message || '')) {
+                    throw new Error("Database column `orders.items` is missing or has the wrong type. Run the SQL migration supplied with this dashboard, then retry. Original error: " + error.message);
+                }
+                throw new Error(error.message || 'Unable to save order.');
+            }
 
-        let upiLink = `upi://pay?pa=${MERCHANT_UPI_ID}&pn=${encodeURIComponent(MERCHANT_UPI_NAME)}&am=${payload.balance}&cu=INR&tn=${orderId}`;
-        let qrUrl = `https://quickchart.io/qr?text=${encodeURIComponent(upiLink)}&size=300`;
-        let previewLines = [];
-        for (let idx = 0; idx < items.length; idx++) {
-            const item = items[idx];
-            if (item.imagePath) {
+            const savedOrder = (insertedRows && insertedRows[0]) ? insertedRows[0] : payload;
+            appData.orders[orderId] = savedOrder;
+            showToast('Order Saved to Cloud!');
+
+            // Clear and refresh the order-entry screen immediately after the database confirms.
+            document.getElementById('new-order-form').reset();
+            initNewOrder();
+            updateDashboardStats();
+            renderAllOrders();
+            populateClientDatalist();
+
+            // Do not make the user wait for billing/WhatsApp network requests.
+            if ((parseFloat(payload.amount) || 0) > 0 && (parseFloat(payload.balance) || 0) <= 0) {
+                autoIssueBill(savedOrder).catch(err => console.error('Auto bill issue failed:', err));
+            }
+
+            const upiLink = `upi://pay?pa=${MERCHANT_UPI_ID}&pn=${encodeURIComponent(MERCHANT_UPI_NAME)}&am=${payload.balance}&cu=INR&tn=${encodeURIComponent(orderId)}`;
+            const qrUrl = `https://quickchart.io/qr?text=${encodeURIComponent(upiLink)}&size=300`;
+
+            // Build signed image previews concurrently; each image remains tied to its work item.
+            const previewResults = await Promise.all((payload.items || []).map(async (item, idx) => {
+                if (!item.imagePath) return null;
                 try {
-                    const { data: signedData, error: signedErr } = await supabaseClient.storage.from(IAM_WORK_IMAGE_BUCKET).createSignedUrl(item.imagePath, 7 * 24 * 60 * 60);
-                    if (!signedErr && signedData?.signedUrl) {
-                        previewLines.push(`*Design Preview${items.length > 1 ? ` - ${item.desc || `Work ${idx + 1}`}` : ''}:*\n${signedData.signedUrl}`);
-                    }
-                } catch (previewErr) { console.warn('Could not create client preview link', previewErr); }
+                    const { data, error: signedError } = await supabaseClient.storage
+                        .from(IAM_WORK_IMAGE_BUCKET)
+                        .createSignedUrl(item.imagePath, 7 * 24 * 60 * 60);
+                    if (signedError || !data?.signedUrl) return null;
+                    return `*Design Preview${payload.items.length > 1 ? ` - ${item.desc || `Work ${idx + 1}`}` : ''}:*\n${data.signedUrl}`;
+                } catch (err) {
+                    console.warn('Could not create client preview link:', err);
+                    return null;
+                }
+            }));
+
+            let message = `Hello ${client},\nYour order (*${orderId}*) has been successfully placed with *IAM Designs*.\n\n*Order Details:*\n${workDetailsForWA}\n\n`;
+            const previewLines = previewResults.filter(Boolean);
+            if (previewLines.length) message += `🖼️ *Design Preview:*\n${previewLines.join('\n\n')}\n\n`;
+            message += `*Total Amount:* ₹${payload.amount}\n*Paid:* ₹${payload.advance}\n*Balance Due:* ₹${payload.balance}\n\n`;
+            if (payload.balance > 0) {
+                message += `💳 *Pay exact balance securely via PhonePe / UPI:*\n${upiLink}\n\n📲 *Scan QR to Pay:*\n${qrUrl}\n\n`;
+            }
+            message += `We will notify you when it is ready!\n\nThank you for choosing *IAM Designs* ❤️`;
+
+            // Message send is intentionally non-blocking for the order-entry workflow.
+            sendAutomatedWhatsApp(phone, message).catch(err => {
+                console.error('Background WhatsApp send failed:', err);
+                showToast('Order saved, but WhatsApp message needs retry.');
+            });
+
+        } catch (err) {
+            console.error('Save order failed:', err);
+            alert('Failed to save order: ' + (err.message || err));
+        } finally {
+            if (saveButton) {
+                saveButton.disabled = false;
+                saveButton.textContent = saveButton.dataset.originalText || 'Save & WhatsApp';
+                delete saveButton.dataset.originalText;
             }
         }
-        let msg = `Hello ${client},\nYour order (*${orderId}*) has been successfully placed with *IAM Designs*.\n\n*Order Details:*\n${workDetailsForWA}\n\n`;
-        if (previewLines.length) msg += `🖼️ *Design Preview:*\n${previewLines.join('\n\n')}\n\n`;
-        msg += `*Total Amount:* ₹${payload.amount}\n*Paid:* ₹${payload.advance}\n*Balance Due:* ₹${payload.balance}\n\n`;
-        if(payload.balance > 0) {
-            msg += `💳 *Pay exact balance securely via PhonePe / UPI:*\n${upiLink}\n\n📲 *Scan QR to Pay:*\n${qrUrl}\n\n`;
-        }
-        msg += `We will notify you when it is ready!\n\nThank you for choosing *IAM Designs* ❤️`;
-        await sendAutomatedWhatsApp(phone, msg);
-
-        document.getElementById('new-order-form').reset();
-        initNewOrder();
-        updateDashboardStats();
-        renderAllOrders();
-        populateClientDatalist();
     }
 
     function findOrder(query) {
